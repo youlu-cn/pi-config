@@ -132,8 +132,12 @@ export function formatQuotaReport(
 			maxLabelWidth = Math.max(maxLabelWidth, displayWidth(getWindowRowLabel(w)));
 		}
 	}
-	if (report.planName) maxLabelWidth = Math.max(maxLabelWidth, displayWidth("Plan"));
-	if (report.accountEmail) maxLabelWidth = Math.max(maxLabelWidth, displayWidth("Email"));
+	const accountRows = ([
+		["Email", report.accountEmail],
+		["Plan", report.planName],
+		["Resets Left", report.usageLimitResetsAvailable],
+		["Extra Credit", report.extraCreditBalance],
+	] as const).filter(([, value]) => value !== undefined && value !== "");
 
 	const lines: string[] = [report.displayName];
 
@@ -152,14 +156,11 @@ export function formatQuotaReport(
 	}
 
 	// Account and subscription details
-	if (report.planName || report.accountEmail) {
-		lines.push("");
-		lines.push("  Account:");
-		if (report.planName) {
-			lines.push(`    ${padEnd("Plan", maxLabelWidth)}  ${report.planName}`);
-		}
-		if (report.accountEmail) {
-			lines.push(`    ${padEnd("Email", maxLabelWidth)}  ${report.accountEmail}`);
+	if (accountRows.length > 0) {
+		const accountLabelWidth = Math.max(...accountRows.map(([label]) => displayWidth(label)));
+		lines.push("", "  Account:");
+		for (const [label, value] of accountRows) {
+			lines.push(`    ${padEnd(label, accountLabelWidth)}  ${value}`);
 		}
 	}
 

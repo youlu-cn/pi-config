@@ -1,17 +1,55 @@
+import { randomUUID } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadAuthStorage } from "../auth-helper.ts";
+import { createTimeoutSignal, loadAuthStorage } from "../auth-helper.ts";
 import type { ProviderAdapter, ProviderQuotaReport, QuotaWindow } from "../types.ts";
 import { buildQuotaWindow } from "./base.ts";
 
-function extractEmailFromJwt(token?: string): string | undefined {
-	if (!token || typeof token !== "string") return undefined;
+const RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+
+type ResetResult = "reset" | "nothing_to_reset" | "no_credit" | "already_redeemed" | "cancelled";
+
+function decodeJwtPayload(token: string) {
 	const parts = token.split(".");
 	if (parts.length !== 3 || !parts[1]) return undefined;
 	try {
-		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
-		return payload?.["https://api.openai.com/profile"]?.email || payload?.email;
+		return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
 	} catch {
 		return undefined;
+	}
+}
+
+function parseAvailableResets(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+		? value
+		: undefined;
+}
+
+function parseExtraCreditBalance(credits: any): number | "Unlimited" | undefined {
+	if (credits?.unlimited === true) return "Unlimited";
+	const raw = credits?.balance;
+	const balance = typeof raw === "string" && /^\d+(?:\.\d+)?$/.test(raw.trim())
+		? Number(raw)
+		: raw;
+	return typeof balance === "number" && Number.isFinite(balance) && balance >= 0 ? balance : undefined;
+}
+
+async function fetchAvailableResets(
+	headers: Record<string, string>,
+	parentSignal: AbortSignal,
+): Promise<number | undefined> {
+	const { signal, cleanup } = createTimeoutSignal(1500, parentSignal);
+	try {
+		const res = await fetch(RESET_CREDITS_URL, {
+			headers,
+			signal,
+		});
+		if (!res.ok) return undefined;
+		return parseAvailableResets((await res.json())?.available_count);
+	} catch {
+		// A failed reset balance lookup must not hide the subscription windows.
+		return undefined;
+	} finally {
+		cleanup();
 	}
 }
 
@@ -29,17 +67,16 @@ export class GptAdapter implements ProviderAdapter {
 		);
 	}
 
-	async fetchQuota(
-		ctx: ExtensionContext,
-		signal: AbortSignal,
-	): Promise<ProviderQuotaReport> {
+	private async resolveCredentials(ctx: ExtensionContext) {
 		let token: string | undefined;
+		let accountId: string | undefined;
 
 		// 1. Try resolving credentials from Pi runtime
 		if (ctx?.modelRegistry?.getProviderAuth) {
 			try {
 				const res = await ctx.modelRegistry.getProviderAuth("openai-codex");
 				if (res?.auth?.apiKey) token = res.auth.apiKey;
+				accountId = res?.auth?.headers?.["ChatGPT-Account-ID"] ?? res?.auth?.headers?.["chatgpt-account-id"];
 				if (!token && res?.auth?.headers?.Authorization) {
 					token = res.auth.headers.Authorization.replace(/^Bearer\s+/i, "");
 				}
@@ -59,14 +96,44 @@ export class GptAdapter implements ProviderAdapter {
 			);
 		}
 
-		const now = Date.now();
-		const res = await fetch("https://chatgpt.com/backend-api/wham/usage", {
-			headers: {
-				Authorization: `Bearer ${token}`,
-				"User-Agent": "pi-provider-quota/1.0.0",
-			},
-			signal,
+		const payload = decodeJwtPayload(token);
+		const email = payload?.["https://api.openai.com/profile"]?.email || payload?.email;
+		accountId ||= payload?.["https://api.openai.com/auth"]?.chatgpt_account_id;
+		const headers: Record<string, string> = {
+			Authorization: `Bearer ${token}`,
+			"User-Agent": "pi-provider-quota/1.0.0",
+		};
+		if (accountId) headers["ChatGPT-Account-ID"] = accountId;
+		return { headers, email: typeof email === "string" ? email : undefined, accountId };
+	}
+
+	async redeemUsageLimitReset(
+		ctx: ExtensionContext,
+		confirm: (account: string) => Promise<boolean>,
+	): Promise<ResetResult> {
+		const { headers, email, accountId } = await this.resolveCredentials(ctx);
+		if (!await confirm(email || accountId || "the signed-in Codex account")) return "cancelled";
+
+		// Never retry a redeem: a lost response does not mean the reset was not applied.
+		const res = await fetch(`${RESET_CREDITS_URL}/consume`, {
+			method: "POST",
+			headers: { ...headers, "Content-Type": "application/json" },
+			body: JSON.stringify({ redeem_request_id: randomUUID() }),
+			redirect: "error",
+			signal: AbortSignal.timeout(8000),
 		});
+		if (!res.ok) throw new Error(`Reset endpoint returned HTTP ${res.status}.`);
+		const { code } = await res.json();
+		if (code === "reset" || code === "nothing_to_reset" || code === "no_credit" || code === "already_redeemed") {
+			return code;
+		}
+		throw new Error("Unrecognized reset response.");
+	}
+
+	async fetchQuota(ctx: ExtensionContext, signal: AbortSignal): Promise<ProviderQuotaReport> {
+		const { headers, email } = await this.resolveCredentials(ctx);
+		const now = Date.now();
+		const res = await fetch("https://chatgpt.com/backend-api/wham/usage", { headers, signal });
 
 		if (!res.ok) {
 			throw new Error(`ChatGPT usage endpoint returned status ${res.status}`);
@@ -130,14 +197,20 @@ export class GptAdapter implements ProviderAdapter {
 			throw new Error("No rate limit windows returned by ChatGPT usage endpoint.");
 		}
 
-		const planName = data?.plan_type ? String(data.plan_type).toUpperCase() : "Plus/Pro";
-		const email = extractEmailFromJwt(token);
+		const planName = data?.plan_type
+			? String(data.plan_type).toLowerCase().replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+			: "Plus/Pro";
+		const usageLimitResetsAvailable =
+			parseAvailableResets(data?.rate_limit_reset_credits?.available_count) ??
+			await fetchAvailableResets(headers, signal);
 
 		return {
 			providerId: "openai-codex",
 			displayName: "OpenAI / GPT",
 			accountEmail: email,
 			planName,
+			usageLimitResetsAvailable,
+			extraCreditBalance: parseExtraCreditBalance(data?.credits),
 			capturedAt: now,
 			primaryWindow: windows[0]!,
 			windows,

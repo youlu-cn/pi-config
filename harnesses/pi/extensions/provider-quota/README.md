@@ -29,11 +29,14 @@ provider-quota/
 
 ## Commands
 
-- `/quota`: Displays active and configured quota details and reset countdowns.
+- `/quota`: Displays quota details and reset countdowns for the active provider.
+- `/quota-reset`: With an active OpenAI Codex model, prompts for confirmation before redeeming one banked usage reset. This does not buy a reset or spend extra credits.
 
 ---
 
 ## Behavior notes
+
+- For ChatGPT/Codex, `/quota` also shows **Resets Left** and **Extra Credit** when the provider reports those balances. These are separate from scheduled quota refreshes.
 
 - Claude Code Bridge quota is unavailable until a real usage source is integrated; no synthetic 100% windows or reset timestamps are emitted.
 - Only the latest refresh can update the statusline. Late responses after provider/model switches or scheduler shutdown cannot replace current usage.

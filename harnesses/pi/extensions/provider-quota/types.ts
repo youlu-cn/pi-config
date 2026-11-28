@@ -23,6 +23,8 @@ export interface ProviderQuotaReport {
 	displayName: string;
 	accountEmail?: string;
 	planName?: string;
+	usageLimitResetsAvailable?: number;
+	extraCreditBalance?: number | "Unlimited";
 	capturedAt: number;
 	windows: QuotaWindow[];
 	primaryWindow: QuotaWindow;

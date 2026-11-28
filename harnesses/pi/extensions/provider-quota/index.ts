@@ -9,6 +9,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { GptAdapter } from "./adapters/gpt.ts";
 import { formatQuotaReport } from "./format.ts";
 import { AdapterRegistry } from "./registry.ts";
 import { QuotaScheduler } from "./scheduler.ts";
@@ -38,6 +39,49 @@ export default function providerQuota(pi: ExtensionAPI): void {
 
 			const formatted = formatQuotaReport(report, ctx.model?.id);
 			ctx.ui.notify(formatted, "info");
+		},
+	});
+
+	let resetInProgress = false;
+	pi.registerCommand("quota-reset", {
+		description: "Redeem one banked Codex usage reset after confirmation",
+		async handler(_args, ctx) {
+			const adapter = registry.get("gpt");
+			if (!ctx.hasUI || ctx.model?.provider !== "openai-codex" || !(adapter instanceof GptAdapter)) {
+				ctx.ui.notify("Switch to an OpenAI Codex model in an interactive session to redeem a reset.", "warning");
+				return;
+			}
+			if (resetInProgress) {
+				ctx.ui.notify("A Codex reset request is already in progress.", "warning");
+				return;
+			}
+
+			resetInProgress = true;
+			try {
+				const result = await adapter.redeemUsageLimitReset(ctx, (account) =>
+					ctx.ui.confirm(
+						"Redeem a Codex usage reset?",
+						`Use one banked reset for ${account}? A redeemed reset cannot be restored.`,
+					),
+				);
+				if (result === "cancelled") return;
+
+				const messages = {
+					reset: "Codex usage reset applied.",
+					nothing_to_reset: "No Codex usage limit qualifies for a reset right now.",
+					no_credit: "No banked Codex resets are available.",
+					already_redeemed: "Codex reports that this reset request was already redeemed.",
+				};
+				ctx.ui.notify(messages[result], "info");
+				scheduler.invalidate(adapter.id);
+				await scheduler.refreshActiveProvider(ctx);
+			} catch (error) {
+				scheduler.invalidate(adapter.id);
+				const detail = error instanceof Error ? error.message : "Unknown error.";
+				ctx.ui.notify(`Could not confirm the Codex reset: ${detail} Check /quota before trying again.`, "warning");
+			} finally {
+				resetInProgress = false;
+			}
 		},
 	});
 

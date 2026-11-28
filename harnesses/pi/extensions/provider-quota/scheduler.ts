@@ -98,6 +98,12 @@ export class QuotaScheduler {
 		this.inFlight.clear();
 	}
 
+	/** Discard a cached report and any pre-mutation request for this adapter. */
+	invalidate(adapterId: string): void {
+		this.cache.delete(adapterId);
+		this.inFlight.delete(adapterId);
+	}
+
 	/** Query quota for active model's provider and broadcast if changed (with singleflight deduplication) */
 	async refreshActiveProvider(ctx: ExtensionContext): Promise<ProviderQuotaReport | undefined> {
 		const version = ++this.refreshVersion;
@@ -138,7 +144,7 @@ export class QuotaScheduler {
 			const request: Promise<ProviderQuotaReport | undefined> = Promise.resolve().then(async () => {
 				try {
 					const report = await adapter.fetchQuota(ctx, signal);
-					if (lifecycle !== this.lifecycleVersion || signal.aborted) return undefined;
+					if (lifecycle !== this.lifecycleVersion || signal.aborted || this.inFlight.get(adapter.id) !== request) return undefined;
 					this.cache.set(adapter.id, {
 						report,
 						expiresAt: Date.now() + this.cacheTtlMs,

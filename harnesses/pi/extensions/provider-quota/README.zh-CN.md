@@ -38,11 +38,14 @@ provider-quota/
 
 ## 交互命令
 
-- `/quota`：手动查看当前模型及所有已配置 Provider 的配额详情、账号与重置倒计时。
+- `/quota`：查看当前模型所属 Provider 的配额详情、账号与重置倒计时。
+- `/quota-reset`：使用 OpenAI Codex 模型时，经确认后兑换一次已存的用量重置。不会购买重置或扣减额外 credits。
 
 ---
 
 ## 行为说明
+
+- 对于 ChatGPT/Codex，若能查到余额，`/quota` 也会显示 `Resets Left`（剩余一次性重置次数）和 `Extra Credit`（额外 credits 余额）。一次性重置与配额的周期刷新不同。
 
 - Claude Code Bridge 在接入真实用量来源前返回不可用，不生成虚构的 100% 剩余额度或重置时间。
 - 仅最新刷新可更新状态栏；切换 Provider/模型或停止调度器后的迟到响应不会覆盖当前用量。

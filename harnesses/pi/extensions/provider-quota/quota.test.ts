@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { formatCountdown } from "./auth-helper.ts";
 import { buildQuotaWindow } from "./adapters/base.ts";
 import { ClaudeAdapter } from "./adapters/claude.ts";
+import { GptAdapter } from "./adapters/gpt.ts";
 import { AdapterRegistry } from "./registry.ts";
 import {
 	ANTIGRAVITY_3P_MODELS,
@@ -11,6 +12,7 @@ import {
 	buildAntigravityWindows,
 } from "./adapters/antigravity.ts";
 import { formatQuotaReport } from "./format.ts";
+import providerQuota from "./index.ts";
 import {
 	QuotaScheduler,
 	SUBSCRIPTION_USAGE_EVENT,
@@ -57,6 +59,100 @@ test("Claude Bridge reports unavailable instead of fabricating quota", async () 
 		assert.deepEqual(events.at(-1).windows, []);
 	} finally { scheduler.stop(); }
 });
+
+for (const { name, summary, fallback, expected, calls } of [
+	{ name: "reads the usage summary", summary: 2, fallback: 9, expected: 2, calls: 1 },
+	{ name: "shows a real zero without a fallback request", summary: 0, fallback: 9, expected: 0, calls: 1 },
+	{ name: "looks up a missing summary", summary: undefined, fallback: 3, expected: 3, calls: 2 },
+	{ name: "ignores invalid counts", summary: -1, fallback: 1.5, expected: undefined, calls: 2 },
+	{ name: "keeps plan usage when the fallback fails", summary: undefined, fallback: undefined, expected: undefined, calls: 2 },
+]) {
+	test(`Codex usage limit resets: ${name}`, async (t) => {
+		const fetchMock = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+			assert.deepEqual(init.headers, {
+				Authorization: "Bearer eyJ.test.token",
+				"User-Agent": "pi-provider-quota/1.0.0",
+			});
+			assert.equal(init.method ?? "GET", "GET");
+			if (url === "https://chatgpt.com/backend-api/wham/usage") {
+				return Response.json({
+					plan_type: "pro",
+					credits: { balance: "54967.26", unlimited: false },
+					rate_limit: { primary_window: { used_percent: 25 } },
+					...(summary === undefined ? {} : { rate_limit_reset_credits: { available_count: summary } }),
+				});
+			}
+			assert.equal(url, "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits");
+			return fallback === undefined
+				? new Response(null, { status: 429 })
+				: Response.json({ available_count: fallback, total_earned_count: 10 });
+		});
+		const ctx = {
+			modelRegistry: { getProviderAuth: async () => ({ auth: { apiKey: "eyJ.test.token" } }) },
+		} as any;
+		const report = await new GptAdapter().fetchQuota(ctx, new AbortController().signal);
+		assert.equal(fetchMock.mock.callCount(), calls);
+		assert.equal(report.usageLimitResetsAvailable, expected);
+		const formatted = formatQuotaReport(report);
+		assert.match(formatted, /75% left/);
+		assert.deepEqual(formatQuotaReport({ ...report, accountEmail: "tester@example.com" }).split("  Account:\n")[1]?.split("\n"), [
+			"    Email         tester@example.com",
+			"    Plan          Pro",
+			...(expected === undefined ? [] : [`    Resets Left   ${expected}`]),
+			"    Extra Credit  54967.26",
+		]);
+	});
+}
+
+for (const mode of ["non-interactive", "wrong-provider", "cancel", "confirm", "uncertain"] as const) {
+	test(`/quota-reset: ${mode}`, async (t) => {
+		const commands = new Map<string, (args: string, ctx: any) => Promise<void>>();
+		providerQuota({
+			registerCommand: (name: string, { handler }: any) => commands.set(name, handler),
+			on: () => {},
+			events: { emit: () => {} },
+		} as any);
+		const payload = Buffer.from(JSON.stringify({
+			email: "tester@example.com",
+			"https://api.openai.com/auth": { chatgpt_account_id: "test-account" },
+		})).toString("base64url");
+		const notify = t.mock.fn();
+		const confirm = t.mock.fn(async (_title: string, message: string) => {
+			assert.match(message, /one banked reset for tester@example\.com/);
+			return mode !== "cancel";
+		});
+		const fetchMock = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+			assert.equal((init.headers as Record<string, string>)["ChatGPT-Account-ID"], "test-account");
+			if (url === "https://chatgpt.com/backend-api/wham/usage") {
+				return Response.json({
+					rate_limit: { primary_window: { used_percent: 0 } },
+					rate_limit_reset_credits: { available_count: 0 },
+				});
+			}
+			assert.equal(url, "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume");
+			assert.equal(init.method, "POST");
+			assert.equal(init.redirect, "error");
+			const body = JSON.parse(String(init.body));
+			assert.deepEqual(Object.keys(body), ["redeem_request_id"]);
+			assert.match(body.redeem_request_id, /^[0-9a-f-]{36}$/);
+			if (mode === "uncertain") throw new Error("Connection lost");
+			return Response.json({ code: "reset", windows_reset: 2 });
+		});
+		const ctx = {
+			hasUI: mode !== "non-interactive",
+			model: { id: "gpt-test", provider: mode === "wrong-provider" ? "other" : "openai-codex" },
+			modelRegistry: { getProviderAuth: async () => ({ auth: { apiKey: `eyJ.${payload}.token` } }) },
+			ui: { notify, confirm },
+		};
+		if (mode === "confirm") await commands.get("quota")!("", ctx);
+		await commands.get("quota-reset")!("", ctx);
+		assert.equal(confirm.mock.callCount(), ["cancel", "confirm", "uncertain"].includes(mode) ? 1 : 0);
+		const requests = fetchMock.mock.calls.map(({ arguments: [, init] }) => init.method ?? "GET");
+		assert.deepEqual(requests, mode === "confirm" ? ["GET", "POST", "GET"] : mode === "uncertain" ? ["POST"] : []);
+		if (mode === "confirm") assert.match(String(notify.mock.calls.at(-1)?.arguments[0]), /reset applied/);
+		if (mode === "uncertain") assert.match(String(notify.mock.calls.at(-1)?.arguments[0]), /Check \/quota before trying again/);
+	});
+}
 
 for (const outcome of ["success", "failure"] as const) {
 	test(`late provider ${outcome} cannot overwrite the new provider`, async () => {
