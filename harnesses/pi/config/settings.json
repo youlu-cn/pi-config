@@ -1,14 +1,17 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
   "theme": "claude-light/claude-dark",
-  "defaultProvider": "antigravity",
-  "defaultModel": "gemini-4-neon",
+  "defaultProvider": "cursor",
+  "defaultModel": "default",
   "defaultThinkingLevel": "medium",
-  "hideThinkingBlock": true,
+  "hideThinkingBlock": false,
   "enabledModels": [
-    "antigravity/gemini-4-neon",
-    "antigravity/gemini-4-hydrogen",
-    "antigravity/gemini-4-carbon",
+    "google/gemini-4-neon",
+    "google/gemini-4-hydrogen",
+    "google/gemini-4-carbon",
+    "google-vertex/gemini-4-neon",
+    "google-vertex/gemini-4-hydrogen",
+    "google-vertex/gemini-4-carbon",
     "openai-codex/gpt-6-luna",
     "openai-codex/gpt-6.1-terra",
     "openai-codex/gpt-6.2-sol",
@@ -38,13 +41,12 @@
     "git:github.com/badlogic/pi-subagent",
     "npm:@ff-labs/pi-fff",
     "npm:pi-cursor-sdk",
-    "npm:@specode/pi-antigravity",
     "npm:@sentiolabs/pi-frontend-design"
   ],
   "extensions": [],
-  "lastChangelogVersion": "1.6.0",
+  "lastChangelogVersion": "1.7.0",
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
-    "{\"source\":\"npm:pi-cursor-sdk\",\"scope\":\"user\"}": "0.5.46"
+    "{\"source\":\"npm:pi-cursor-sdk\",\"scope\":\"user\"}": "0.5.48"
   }
 }

@@ -17,13 +17,11 @@
 │       │   ├── pi-fff/config.json    # Fast File Finder 配置（覆盖模式、禁用 Home 深度扫描）
 │       │   ├── web-search/config.json# 网页检索配置（auto-summary、代理/SSRF网段）
 │       │   ├── session-ui/config.json# 状态栏段项定制（模型、耗时、目录、分支、用量等）
-│       │   ├── fast/config.json      # Fast 加速策略默认配置
-│       │   └── repo-cache-manager/config.json # Subagent 模型与缓存阈值配置
+│       │   └── fast/config.json      # Fast 加速策略默认配置
 │       ├── extensions/               # 本地自定义扩展存放目录
 │       │   ├── session-ui/           # 状态栏/回合结算/紧凑粘贴/UI元数据增强插件
 │       │   ├── fast/                 # /fast 加速策略开关
 │       │   ├── provider-quota/       # 多 Provider 订阅配额与速率限制监控插件
-│       │   ├── repo-cache-manager/   # Subagent 物理隔离侦察/规划与项目架构缓存挂载插件
 │       │   └── .gitkeep
 │       ├── themes/                   # 自定义主题目录
 │       │   ├── claude-dark.json      # Claude Code 风格深色主题（去底色、低噪思考文本）
@@ -46,10 +44,10 @@
 基础最小配置保持纯净，不预装重型插件，专注于提供可靠舒适的终端交互与工具底座：
 
 - **模型与推理默认项**：
-  - `defaultProvider: "antigravity"`：默认使用 Antigravity 提供商。
-  - `defaultModel: "gemini-4-hydrogen"`：默认启动模型。
+  - `defaultProvider: "cursor"`：默认使用 Cursor 提供商。
+  - `defaultModel: "default"`：默认启动模型。
   - `defaultThinkingLevel: "medium"`：默认思考推理级别。
-  - `enabledModels`：快捷轮换与启用的模型列表（antigravity 的 gemini-4-neon/hydrogen/carbon、OpenAI Codex 的 gpt-6-astra / gpt-6.1-sol / gpt-6.1-terra / gpt-6-luna、deepseek 系列及 cursor/default）。
+  - `enabledModels`：快捷轮换与启用的模型列表（Google Gemini API 与 Vertex AI 的 gemini-4-neon/hydrogen/carbon、OpenAI Codex 的 gpt-6-astra / gpt-6.1-sol / gpt-6.1-terra / gpt-6-luna、deepseek 系列及 cursor/default）。
 - **编辑器与界面**：
   - `theme: "claude-light/claude-dark"`：Claude Code 风格自适应主题（浅色/深色终端自动切换，去除用户输入沉重色块，微弱弱化思考文本）。
   - `tuiMode: "fullscreen"`：全屏交互界面。
@@ -69,13 +67,11 @@
   - `git:github.com/badlogic/pi-subagent`：独立子代理（Subagent）并行协作与任务委派。
   - `npm:@ff-labs/pi-fff`：高性能模糊文件搜索（Fast File Finder）。
   - `npm:pi-cursor-sdk`：Cursor 接口与模型支持。
-  - `npm:@specode/pi-antigravity`：Antigravity 模型接入支持。
   - `npm:@sentiolabs/pi-frontend-design`：高质感前端设计辅助插件。
 - **自定义插件 (`extensions`)**：
   - `fast`：通过 `/fast [on|off|status]` 控制 OpenAI/Codex OAuth 模型的优先请求策略，默认关闭；详见 [Fast 说明](harnesses/pi/extensions/fast/README.zh-CN.md)。
   - `session-ui`：全功能 UI 增强扩展（包含定制状态栏 Statusline、回合结算摘要 Turn-Summary、紧凑粘贴 Compact-Paste、工具执行动效 Work-Animation、会话元数据控制器等）。
   - `provider-quota`：多 Provider 订阅配额与重置倒计时监控扩展（微内核调度器 + 插件化 Adapters 架构，对接 Antigravity、OpenAI/GPT、Claude、Grok 等）。
-  - `repo-cache-manager`：基于 Subagent 物理隔离（`scout` 只读侦察兵 + `architect` 架构规划师）与工作区扫描缓存挂载扩展，严禁篡改主会话模型，确保主模型 100% KV Cache 命中率。安装时默认跳过；重新安装会将已有扩展移到目标目录下的 `disabled-repo-cache-manager.*` 备份目录，不删除已有配置。
 
 ### 2. 键位映射 (`harnesses/pi/config/keybindings.json`)
 
@@ -99,9 +95,6 @@
 - **`session-ui/config.json`**（对应状态栏与会话扩展）：
   - 映射目标：`~/.pi/agent/extensions/session-ui/config.json`
   - 精选 statusline 显示段：`model`, `effort`, `directory`, `branch`, `context`, `usage`, `cache`, `extensions`。
-- **`repo-cache-manager/config.json`**（对应架构缓存与 Subagent 扩展）：
-  - 随扩展一起跳过部署；启用时映射到 `~/.pi/agent/repo-cache-manager.json` 及 `~/.pi/agent/extensions/repo-cache-manager/config.json`。
-  - 自定义 `scoutModel`（默认 `antigravity/gemini-3.8-flash`）、`architectModel`（默认 `antigravity/gemini-4-argon`）及上下文保护阈值。
 - **`fast/config.json`**（对应 Fast 扩展）：
   - 映射目标：`~/.pi/agent/fast.json`；默认关闭，开关状态按 provider 保存在 `~/.pi/agent/state/fast.json`。
 - **过滤掉的部分**：
