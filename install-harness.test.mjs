@@ -52,3 +52,71 @@ for (const force of [false, true]) {
 		assert.equal(readFileSync(join(target, "fast.json"), "utf8"), '{"enabled":false}\n');
 	});
 }
+
+function setupRulesInstall(t) {
+	const dir = mkdtempSync(join(tmpdir(), "pi-install-test-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const source = join(dir, "source");
+	const home = join(dir, "home");
+	const target = join(dir, "agent");
+	mkdirSync(join(source, "harnesses/pi/config"), { recursive: true });
+	mkdirSync(join(source, "rules"), { recursive: true });
+	copyFileSync(script, join(source, "install-harness.sh"));
+	writeFileSync(join(source, "harnesses/pi/config/settings.json"), '{"packages":[]}\n');
+	writeFileSync(join(source, "rules/AGENTS.md"), "# Global rules\n");
+	// Detected: codex, cursor, claude code (config dirs). Not detected: opencode, grok, agy.
+	for (const d of [".codex", ".cursor", ".claude"]) mkdirSync(join(home, d), { recursive: true });
+	// Restricted PATH keeps host-installed harness binaries out of detection.
+	const env = { PATH: "/usr/bin:/bin", HOME: home };
+	const run = (input, ...args) =>
+		execFileSync("/bin/bash", [join(source, "install-harness.sh"), "--target", target, ...args], { encoding: "utf8", env, input });
+	return { source, home, target, run, rules: join(source, "rules/AGENTS.md") };
+}
+
+test("rules: --yes installs AGENTS.md only to detected harnesses", (t) => {
+	const { home, target, run, rules } = setupRulesInstall(t);
+	const output = run("", "--yes");
+	assert.equal(readlinkSync(join(home, ".codex/AGENTS.md")), rules);
+	assert.equal(readlinkSync(join(home, ".claude/CLAUDE.md")), rules);
+	assert.equal(readlinkSync(join(target, "AGENTS.md")), rules);
+	const cursorRule = readFileSync(join(home, ".cursor/rules/global-agents.mdc"), "utf8");
+	assert.match(cursorRule, /^---\n[\s\S]*alwaysApply: true\n---\n\n# Global rules\n$/);
+	for (const d of [".config/opencode", ".grok", ".gemini"]) assert.throws(() => lstatSync(join(home, d)));
+	assert.match(output, /\[SKIP\] grok: not detected/);
+	// Re-running is idempotent: no backups, nothing to ask.
+	const again = run("");
+	assert.doesNotMatch(again, /BACKUP|\? \[y\/N\]/);
+});
+
+test("rules: prompts per harness; declining skips only that harness", (t) => {
+	const { home, target, run } = setupRulesInstall(t);
+	// Prompt order: codex, cursor, claude code, pi (opencode/grok/agy are not detected).
+	const output = run("n\ny\nno\n\n");
+	assert.match(output, /Install AGENTS\.md for codex/);
+	assert.throws(() => lstatSync(join(home, ".codex/AGENTS.md")));
+	assert.ok(lstatSync(join(home, ".cursor/rules/global-agents.mdc")).isFile());
+	assert.throws(() => lstatSync(join(home, ".claude/CLAUDE.md")));
+	assert.throws(() => lstatSync(join(target, "AGENTS.md")));
+	assert.match(output, /\[SKIP\] codex: declined/);
+	assert.match(output, /\[SKIP\] pi: declined/);
+});
+
+test("rules: EOF on stdin and --dry-run both install nothing", (t) => {
+	const { home, target, run } = setupRulesInstall(t);
+	run("", "--dry-run", "--yes");
+	run("");
+	for (const p of [join(home, ".codex/AGENTS.md"), join(home, ".claude/CLAUDE.md"), join(target, "AGENTS.md"), join(home, ".cursor/rules")]) {
+		assert.throws(() => lstatSync(p));
+	}
+});
+
+test("rules: copy mode installs real files and does not re-prompt when up to date", (t) => {
+	const { home, run, rules } = setupRulesInstall(t);
+	run("", "--yes", "--mode", "copy");
+	const codexRule = join(home, ".codex/AGENTS.md");
+	assert.equal(lstatSync(codexRule).isSymbolicLink(), false);
+	assert.equal(readFileSync(codexRule, "utf8"), readFileSync(rules, "utf8"));
+	const again = run("", "--mode", "copy").split("Deploying rules...")[1];
+	assert.doesNotMatch(again, /BACKUP|\? \[y\/N\]/);
+	assert.match(again, /\[OK\] codex: already up to date/);
+});

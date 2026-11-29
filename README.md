@@ -140,6 +140,19 @@
 ./install-harness.sh -m copy
 ```
 
+### 4. 全局规则的安装确认
+`rules/AGENTS.md` 会检测本机已有的 harness（配置目录存在或命令在 PATH 中），**逐个询问**是否安装，输入 `y` 才安装，其余（含直接回车）跳过该 harness；加 `-y/--yes` 可对所有已检测到的 harness 直接确认，`--dry-run` 只预览不询问。
+
+| Harness | 目标文件 |
+| --- | --- |
+| codex | `$CODEX_HOME/AGENTS.md`（默认 `~/.codex`） |
+| cursor | `~/.cursor/rules/global-agents.mdc`（自动加 `alwaysApply` frontmatter 的生成副本；仅对 `$HOME` 下的工作区生效） |
+| opencode | `$OPENCODE_CONFIG_DIR/AGENTS.md`（默认 `~/.config/opencode`） |
+| grok | `$GROK_HOME/AGENTS.md`（默认 `~/.grok`） |
+| claude code | `$CLAUDE_CONFIG_DIR/CLAUDE.md`（默认 `~/.claude`） |
+| pi | `<target>/AGENTS.md`（默认 `~/.pi/agent`） |
+| agy / antigravity | `~/.gemini/AGENTS.md` |
+
 ---
 
 ## 桌面与浏览器操作
